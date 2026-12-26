@@ -1,3 +1,4 @@
+
 import sqlite3
 import os
 
@@ -16,55 +17,95 @@ def get_connection():
 
 
 def initialize_database():
-    """Create the detection history table if it does not exist."""
-
-    connection = get_connection()
-
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS detection_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            email_text TEXT NOT NULL,
-            prediction TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    connection.commit()
-    connection.close()
-
-
-def get_detection_history():
-    """Retrieve all detection records, newest first."""
-
-    connection = get_connection()
-
-    records = connection.execute("""
-        SELECT id, email_text, prediction, created_at
-        FROM detection_history
-        ORDER BY id DESC
-    """).fetchall()
-
-    connection.close()
-
-    return records
-
-# Clear Detection History Section
-
-def clear_detection_history():
-    """Delete all records from the detection history."""
+    """Create the detection history table and update its structure."""
 
     connection = get_connection()
 
     try:
-        connection.execute("DELETE FROM detection_history")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS detection_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email_text TEXT NOT NULL,
+                prediction TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                session_id TEXT
+            )
+        """)
+
+        # Add session_id to existing databases if it is missing
+        columns = connection.execute(
+            "PRAGMA table_info(detection_history)"
+        ).fetchall()
+
+        column_names = [column["name"] for column in columns]
+
+        if "session_id" not in column_names:
+            connection.execute(
+                "ALTER TABLE detection_history ADD COLUMN session_id TEXT"
+            )
+
         connection.commit()
 
     finally:
         connection.close()
 
-# Detection History Statistic Summary
-def get_history_statistics():
-    """Retrieve detection history statistics."""
+
+def get_detection_history(session_id):
+    """Retrieve only the current visitor's detection records."""
+
+    connection = get_connection()
+
+    try:
+        records = connection.execute("""
+            SELECT id, email_text, prediction, created_at
+            FROM detection_history
+            WHERE session_id = ?
+            ORDER BY id DESC
+        """, (session_id,)).fetchall()
+
+        return records
+
+    finally:
+        connection.close()
+
+
+def save_detection(email_text, prediction, session_id):
+    """Save a detection result for a specific visitor."""
+
+    connection = get_connection()
+
+    try:
+        connection.execute("""
+            INSERT INTO detection_history
+            (email_text, prediction, session_id)
+            VALUES (?, ?, ?)
+        """, (email_text, prediction, session_id))
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
+
+def clear_detection_history(session_id):
+    """Delete only the current visitor's detection records."""
+
+    connection = get_connection()
+
+    try:
+        connection.execute("""
+            DELETE FROM detection_history
+            WHERE session_id = ?
+        """, (session_id,))
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
+
+def get_history_statistics(session_id):
+    """Retrieve statistics for a specific visitor."""
 
     connection = get_connection()
 
@@ -72,10 +113,13 @@ def get_history_statistics():
         statistics = connection.execute("""
             SELECT
                 COUNT(*) AS total_emails,
-                SUM(CASE WHEN prediction = 'SPAM' THEN 1 ELSE 0 END) AS spam_count,
-                SUM(CASE WHEN prediction = 'NOT SPAM' THEN 1 ELSE 0 END) AS not_spam_count
+                SUM(CASE WHEN prediction = 'SPAM' THEN 1 ELSE 0 END)
+                    AS spam_count,
+                SUM(CASE WHEN prediction = 'NOT SPAM' THEN 1 ELSE 0 END)
+                    AS not_spam_count
             FROM detection_history
-        """).fetchone()
+            WHERE session_id = ?
+        """, (session_id,)).fetchone()
 
         return statistics
 

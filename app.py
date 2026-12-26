@@ -35,7 +35,7 @@ def home():
 @app.route("/history")
 def history():
     records = get_detection_history()
-    statistics = get_history_statistics
+    statistics = get_history_statistics()
 
     return render_template(
         "index.html",
